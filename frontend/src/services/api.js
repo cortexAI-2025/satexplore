@@ -1,32 +1,56 @@
 import axios from "axios";
 
-const api = axios.create({ baseURL: "/api", timeout: 300_000 });
+/**
+ * Detect if running inside a Capacitor WebView (APK) or a browser.
+ * In APK mode, the dev proxy is unavailable — point directly to the server.
+ */
+const isCapacitor = typeof window !== "undefined" && window.Capacitor?.isNativePlatform?.();
+
+// Override via localStorage in the APK settings screen
+const savedBase = typeof localStorage !== "undefined"
+  ? localStorage.getItem("satexplore_api_url")
+  : null;
+
+const BASE_URL = savedBase
+  ?? (isCapacitor ? "http://192.168.1.100:8000" : "")   // ← change IP to your server
+  ?? "";
+
+const api = axios.create({
+  baseURL: BASE_URL ? `${BASE_URL}/api` : "/api",
+  timeout: 300_000,
+});
 
 // ── Ingestion ─────────────────────────────────────────────────────────────────
-export const searchSentinel = (params) => api.post("/ingestion/sentinel/search", params);
-export const downloadSentinel = (params) => api.post("/ingestion/sentinel/download", params);
-export const downloadLandsat = (params) => api.post("/ingestion/landsat/download", params);
-export const getIngestionJob = (jobId) => api.get(`/ingestion/jobs/${jobId}`);
+export const searchSentinel  = (p) => api.post("/ingestion/sentinel/search",   p);
+export const downloadSentinel= (p) => api.post("/ingestion/sentinel/download", p);
+export const downloadLandsat = (p) => api.post("/ingestion/landsat/download",  p);
+export const getIngestionJob = (id) => api.get(`/ingestion/jobs/${id}`);
 
 // ── Analysis ──────────────────────────────────────────────────────────────────
-export const runFullPipeline = (params) => api.post("/analysis/full-pipeline", params);
-export const runSpectralIndices = (params) => api.post("/analysis/spectral-indices", params);
-export const runPCA = (params) => api.post("/analysis/pca", params);
-export const runAnomalyDetection = (params) => api.post("/analysis/anomaly-detection", params);
-export const runStructural = (params) => api.post("/analysis/structural", params);
-export const runProspectivity = (params) => api.post("/analysis/prospectivity", params);
+export const runFullPipeline      = (p) => api.post("/analysis/full-pipeline",      p);
+export const runSpectralIndices   = (p) => api.post("/analysis/spectral-indices",   p);
+export const runPCA               = (p) => api.post("/analysis/pca",               p);
+export const runAnomalyDetection  = (p) => api.post("/analysis/anomaly-detection", p);
+export const runStructural        = (p) => api.post("/analysis/structural",        p);
+export const runProspectivity     = (p) => api.post("/analysis/prospectivity",     p);
 
 // ── ML ────────────────────────────────────────────────────────────────────────
-export const trainModel = (params) => api.post("/ml/train", params);
-export const predictModel = (params) => api.post("/ml/predict", params);
-export const clusterRaster = (params) => api.post("/ml/cluster", params);
-export const listModels = () => api.get("/ml/models");
+export const trainModel  = (p)  => api.post("/ml/train",   p);
+export const predictModel= (p)  => api.post("/ml/predict", p);
+export const clusterRaster=(p)  => api.post("/ml/cluster", p);
+export const listModels  = ()   => api.get("/ml/models");
 
 // ── Reports ───────────────────────────────────────────────────────────────────
-export const generateReport = (params) => api.post("/reports/generate", params);
+export const generateReport = (p) => api.post("/reports/generate", p);
 
 // ── Jobs ──────────────────────────────────────────────────────────────────────
-export const listJobOutputs = (jobId) => api.get(`/jobs/outputs/${jobId}`);
-export const listJobs = () => api.get("/jobs/list");
+export const listJobOutputs = (id) => api.get(`/jobs/outputs/${id}`);
+export const listJobs       = ()   => api.get("/jobs/list");
+
+// ── Settings helper (APK) ─────────────────────────────────────────────────────
+export const setApiBaseUrl = (url) => {
+  localStorage.setItem("satexplore_api_url", url.replace(/\/$/, ""));
+  window.location.reload();
+};
 
 export default api;

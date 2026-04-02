@@ -1,11 +1,12 @@
 import React from "react";
-import { Satellite, Map, BarChart3, FileText } from "lucide-react";
+import { Satellite, Map, BarChart3, FileText, Settings } from "lucide-react";
 import clsx from "clsx";
 
 const NAV = [
-  { id: "workflow", label: "Workflow", icon: Map },
-  { id: "analysis", label: "Analyse", icon: BarChart3 },
-  { id: "results",  label: "Résultats", icon: FileText },
+  { id: "workflow",  label: "Workflow",  icon: Map },
+  { id: "analysis",  label: "Analyse",   icon: BarChart3 },
+  { id: "results",   label: "Résultats", icon: FileText },
+  { id: "settings",  label: "Serveur",   icon: Settings },
 ];
 
 export default function Header({ view, setView, activeJob }) {

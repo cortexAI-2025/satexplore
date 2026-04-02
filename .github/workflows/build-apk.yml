@@ -1,0 +1,188 @@
+name: Build SatExplore APK
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/build-apk.yml"
+  pull_request:
+    branches: [main]
+    paths: ["frontend/**"]
+  workflow_dispatch:   # Manual trigger from GitHub UI
+
+jobs:
+  build-apk:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      # ── 1. Checkout ────────────────────────────────────────────────────────
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # ── 2. Node.js ─────────────────────────────────────────────────────────
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      # ── 3. Java 17 (required by Gradle 8) ──────────────────────────────────
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      # ── 4. Android SDK ──────────────────────────────────────────────────────
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          api-level: 34
+          build-tools: 34.0.0
+          ndk: false
+
+      # ── 5. Install Node dependencies ────────────────────────────────────────
+      - name: Install npm dependencies
+        working-directory: frontend
+        run: npm ci
+
+      # ── 6. Build the React/Vite web app ─────────────────────────────────────
+      - name: Build web assets (Vite)
+        working-directory: frontend
+        run: npm run build
+        env:
+          NODE_ENV: production
+
+      # ── 7. Capacitor sync → copies dist/ into android/app/src/main/assets ──
+      - name: Capacitor sync (copy web assets to Android)
+        working-directory: frontend
+        run: npx cap sync android --inline
+
+      # ── 8. Cache Gradle ──────────────────────────────────────────────────────
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('frontend/android/**/*.gradle*', 'frontend/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      # ── 9. Generate debug keystore ────────────────────────────────────────────
+      - name: Generate debug keystore
+        working-directory: frontend/android/app
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkey -v \
+              -keystore debug.keystore \
+              -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 \
+              -validity 10000 \
+              -storepass android \
+              -keypass android \
+              -dname "CN=SatExplore Debug, OU=Dev, O=SatExplore, L=Casablanca, S=MA, C=MA"
+          fi
+
+      # ── 10a. Build DEBUG APK ──────────────────────────────────────────────────
+      - name: Build debug APK
+        working-directory: frontend/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug \
+            --no-daemon \
+            --stacktrace \
+            -Pandroid.useAndroidX=true
+
+      # ── 10b. Build RELEASE APK (if keystore secrets are set) ─────────────────
+      - name: Build release APK (signed)
+        if: >
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' &&
+          secrets.KEYSTORE_BASE64 != ''
+        working-directory: frontend/android
+        env:
+          KEYSTORE_FILE: release-key.keystore
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > app/release-key.keystore
+          ./gradlew assembleRelease \
+            --no-daemon \
+            -Pandroid.useAndroidX=true
+
+      # ── 11. Rename APKs with version info ─────────────────────────────────────
+      - name: Rename APK artifacts
+        run: |
+          VERSION=$(node -p "require('./frontend/package.json').version")
+          SHA=${GITHUB_SHA::7}
+          DEBUG_SRC="frontend/android/app/build/outputs/apk/debug/app-debug.apk"
+          DEBUG_DST="SatExplore-v${VERSION}-${SHA}-debug.apk"
+          if [ -f "$DEBUG_SRC" ]; then
+            cp "$DEBUG_SRC" "$DEBUG_DST"
+            echo "DEBUG_APK=$DEBUG_DST" >> $GITHUB_ENV
+          fi
+          RELEASE_SRC="frontend/android/app/build/outputs/apk/release/app-release.apk"
+          if [ -f "$RELEASE_SRC" ]; then
+            RELEASE_DST="SatExplore-v${VERSION}-${SHA}-release.apk"
+            cp "$RELEASE_SRC" "$RELEASE_DST"
+            echo "RELEASE_APK=$RELEASE_DST" >> $GITHUB_ENV
+          fi
+
+      # ── 12. Upload APK artifacts ──────────────────────────────────────────────
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: satexplore-debug-apk
+          path: "SatExplore-*-debug.apk"
+          retention-days: 30
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        if: env.RELEASE_APK != ''
+        with:
+          name: satexplore-release-apk
+          path: "SatExplore-*-release.apk"
+          retention-days: 90
+
+      # ── 13. Create GitHub Release (on tag push) ────────────────────────────────
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            SatExplore-*-debug.apk
+            SatExplore-*-release.apk
+          name: "SatExplore ${{ github.ref_name }}"
+          body: |
+            ## SatExplore ${{ github.ref_name }}
+
+            ### Installation
+            1. Télécharger `SatExplore-*-release.apk`
+            2. Sur Android: Paramètres → Sécurité → Autoriser sources inconnues
+            3. Installer l'APK
+
+            ### Contenu
+            - Analyse spectrale Sentinel-2
+            - Carte interactive (Leaflet)
+            - Score de prospectivité minière
+            - Génération rapport PDF
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # ── 14. APK size report ───────────────────────────────────────────────────
+      - name: APK size summary
+        if: always()
+        run: |
+          echo "### APK Build Summary" >> $GITHUB_STEP_SUMMARY
+          for apk in SatExplore-*.apk; do
+            if [ -f "$apk" ]; then
+              SIZE=$(du -sh "$apk" | cut -f1)
+              echo "- **$apk** — $SIZE" >> $GITHUB_STEP_SUMMARY
+            fi
+          done
